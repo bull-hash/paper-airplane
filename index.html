@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Paper Glider</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+body, html { width: 100%; height: 100%; overflow: hidden; font-family: 'Segoe UI', system-ui, sans-serif; background: #1a2639; }
+#game-canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+#game-canvas:active { cursor: grabbing; }
+#hud { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none; color: #fff; text-shadow: 0 2px 6px rgba(0,0,0,.45); }
+.panel { background: rgba(18,26,40,.72); backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,.15); border-radius: 12px; padding: 10px 14px; pointer-events: auto; }
+.stat-row { display: flex; gap: 14px; font-size: 13px; font-weight: 600; }
+.stat-val { color: #ffd166; font-size: 15px; display: block; }
+#progress-wrap { position: absolute; top: 75px; left: 50%; transform: translateX(-50%); width: min(380px,85vw); text-align: center; pointer-events: none; }
+#map-title { font-weight: 700; font-size: 14px; color: #fff; text-shadow: 0 2px 4px rgba(0,0,0,.5); margin-bottom: 5px; }
+#bar-bg { width: 100%; height: 9px; background: rgba(0,0,0,.4); border-radius: 99px; overflow: hidden; border: 1px solid rgba(255,255,255,.2); }
+#bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg,#06d6a0,#ffd166); transition: width .15s; }
+#bottom-ui { position: absolute; bottom: 14px; left: 14px; right: 14px; display: flex; flex-direction: column; gap: 10px; align-items: center; pointer-events: none; }
+#upgrades { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; pointer-events: auto; }
+.upg-btn { background: rgba(18,26,40,.85); color: #fff; border: 1px solid rgba(255,255,255,.2); border-radius: 10px; padding: 8px 10px; cursor: pointer; text-align: left; min-width: 125px; }
+.upg-btn:disabled { opacity: .45; }
+.upg-name { font-weight: 700; font-size: 12px; display: block; }
+.upg-lvl { font-size: 10px; color: #8ecae6; }
+.upg-cost { font-size: 11px; color: #ffd166; font-weight: 700; float: right; }
+#map-selector { pointer-events: auto; display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+.map-btn { background: rgba(18,26,40,.8); color: #ccc; border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.map-btn.active { background: #06d6a0; color: #0b132b; border-color: #06d6a0; }
+.map-btn.locked { opacity: .4; }
+#hint { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); color: #fff; background: rgba(0,0,0,.6); padding: 10px 18px; border-radius: 99px; font-size: 14px; font-weight: 600; pointer-events: none; transition: opacity .3s; text-align: center; }
+#banner { position: absolute; top: 38%; left: 50%; transform: translate(-50%,-50%); background: rgba(15,23,42,.94); color: #fff; padding: 22px 28px; border-radius: 16px; text-align: center; border: 2px solid #ffd166; display: none; pointer-events: auto; z-index: 10; width: 85vw; max-width: 360px; }
+#banner h2 { font-size: 22px; color: #ffd166; margin-bottom: 8px; }
+#banner p { font-size: 14px; margin-bottom: 14px; color: #e2e8f0; }
+#banner button { background: #06d6a0; color: #0f172a; border: none; padding: 10px 20px; font-size: 14px; font-weight: 700; border-radius: 8px; cursor: pointer; }
+</style>
+</head>
+<body>
+<canvas id="game-canvas"></canvas>
+
+<div id="hud">
+  <div class="panel"><div class="stat-row">
+    <div>Clips<span class="stat-val" id="ui-clips">0</span></div>
+    <div>Throw<span class="stat-val" id="ui-throws">1</span></div>
+    <div>Speed<span class="stat-val" id="ui-speed">0</span></div>
+    <div>Alt<span class="stat-val" id="ui-alt">0m</span></div>
+  </div></div>
+  <div class="panel"><div class="stat-row"><div>Boost<span class="stat-val" id="ui-boost">100%</span></div></div></div>
+</div>
+
+<div id="progress-wrap">
+  <div id="map-title"></div>
+  <div id="bar-bg"><div id="bar-fill"></div></div>
+</div>
+
+<div id="hint">Drag back to launch!<br>In air: drag / arrows to steer, Space to boost</div>
+
+<div id="banner">
+  <h2 id="banner-title">Map Complete!</h2>
+  <p id="banner-desc"></p>
+  <button id="banner-btn">Next Map</button>
+</div>
+
+<div id="bottom-ui">
+  <div id="upgrades">
+    <button class="upg-btn" id="btn-elastic" onclick="buyUpgrade('elastic')"><span class="upg-name">Rubber <span class="upg-cost" id="cost-elastic">15</span></span><span class="upg-lvl" id="lvl-elastic">Lv 1</span> <span class="upg-lvl">• +Power</span></button>
+    <button class="upg-btn" id="btn-wings" onclick="buyUpgrade('wings')"><span class="upg-name">Wings <span class="upg-cost" id="cost-wings">15</span></span><span class="upg-lvl" id="lvl-wings">Lv 1</span> <span class="upg-lvl">• +Lift</span></button>
+    <button class="upg-btn" id="btn-aero" onclick="buyUpgrade('aero')"><span class="upg-name">Nose <span class="upg-cost" id="cost-aero">15</span></span><span class="upg-lvl" id="lvl-aero">Lv 1</span> <span class="upg-lvl">• -Drag</span></button>
+    <button class="upg-btn" id="btn-boost" onclick="buyUpgrade('boost')"><span class="upg-name">Gust <span class="upg-cost" id="cost-boost">20</span></span><span class="upg-lvl" id="lvl-boost">Lv 1</span> <span class="upg-lvl">• +Boost</span></button>
+  </div>
+  <div id="map-selector"></div>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+// ---------- MAPS (about half the old length) ----------
+const MAPS = [
+  { name: "1. Sunlit Meadow",  length: 2300, sky: 0x87ceeb, fog: 0xaad8f0, ground: '#4f9d5d', hillAmp: 14, hillFreq: 0.012,  valleyDepth: 9,  propType: 'meadow', density: 1.0 },
+  { name: "2. Canyon Gorge",   length: 2600, sky: 0xf4a261, fog: 0xf6bd60, ground: '#c4692f', hillAmp: 26, hillFreq: 0.010,  valleyDepth: 16, propType: 'canyon', density: 1.15 },
+  { name: "3. Alpine Peaks",   length: 2900, sky: 0xbde0fe, fog: 0xdbeafe, ground: '#e6edf5', hillAmp: 34, hillFreq: 0.009,  valleyDepth: 20, propType: 'alpine', density: 1.25 },
+  { name: "4. Autumn Harbor",  length: 3200, sky: 0x457b9d, fog: 0x8ecae6, ground: '#a9611f', hillAmp: 20, hillFreq: 0.011,  valleyDepth: 14, propType: 'harbor', density: 1.3 },
+  { name: "5. Neon Skyline",   length: 3600, sky: 0x0f172a, fog: 0x1e293b, ground: '#2b3445', hillAmp: 28, hillFreq: 0.012,  valleyDepth: 18, propType: 'city',   density: 1.4 }
+];
+
+// ---------- SAVE ----------
+const DEFAULT_STATE = { clips: 0, unlockedMap: 0, currentMap: 0, upgrades: { elastic: 1, wings: 1, aero: 1, boost: 1 } };
+let state;
+try { state = JSON.parse(localStorage.getItem('paperGliderSave')) || structuredClone(DEFAULT_STATE); }
+catch (e) { state = structuredClone(DEFAULT_STATE); }
+const saveState = () => { try { localStorage.setItem('paperGliderSave', JSON.stringify(state)); } catch (e) {} };
+
+// ---------- RENDERER ----------
+const canvas = document.getElementById('game-canvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.5, 900);
+scene.add(new THREE.AmbientLight(0xffffff, 0.75));
+const dirLight = new THREE.DirectionalLight(0xffffff, 1.1);
+dirLight.position.set(80, 160, 60);
+scene.add(dirLight);
+
+// ---------- PLANE ----------
+const planeGroup = new THREE.Group();
+const geo = new THREE.BufferGeometry();
+geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
+  0,0,-2.2, -1.4,0.15,1.2, -0.15,0.05,1.2,
+  0,0,-2.2, 0.15,0.05,1.2, 1.4,0.15,1.2,
+  0,0,-2.2, -0.15,0.05,1.2, 0,-0.45,1.2,
+  0,0,-2.2, 0,-0.45,1.2, 0.15,0.05,1.2
+]), 3));
+geo.computeVertexNormals();
+planeGroup.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, side: THREE.DoubleSide })));
+planeGroup.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x94a3b8 })));
+planeGroup.scale.setScalar(1.3);
+scene.add(planeGroup);
+
+// ---------- SLINGSHOT ----------
+const slingGroup = new THREE.Group();
+const forkMat = new THREE.MeshStandardMaterial({ color: 0x6f4e37 });
+const leftPost = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 4.2), forkMat); leftPost.position.set(-1.6, 2.1, 0);
+const rightPost = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 4.2), forkMat); rightPost.position.set(1.6, 2.1, 0);
+slingGroup.add(leftPost, rightPost);
+scene.add(slingGroup);
+const bandGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-1.6,3.8,0), new THREE.Vector3(0,3.8,0), new THREE.Vector3(1.6,3.8,0)]);
+const bandLine = new THREE.Line(bandGeo, new THREE.LineBasicMaterial({ color: 0xef4444 }));
+scene.add(bandLine);
+const aimDots = [];
+for (let i = 0; i < 16; i++) {
+  const d = new THREE.Mesh(new THREE.SphereGeometry(0.22, 6, 6), new THREE.MeshBasicMaterial({ color: 0xffd166 }));
+  d.visible = false; scene.add(d); aimDots.push(d);
+}
+
+// ---------- TERRAIN ----------
+let worldObjects = [], obstacles = [], rings = [], terrainMesh = null, finishArch = null;
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+function getTerrainHeight(x, z, mapIdx = state.currentMap) {
+  const m = MAPS[mapIdx];
+  const dist = -z;
+  const blend = smooth(40, 180, dist); // smooth start, no cliff at the launch pad
+  const valley = Math.sin(dist * m.hillFreq) * m.hillAmp;
+  const ridge = (Math.cos(dist * m.hillFreq * 0.43) - 1) * m.valleyDepth * 0.5;
+  const lateral = Math.pow(Math.abs(x) * 0.035, 1.65) * 4.5;
+  const roll = Math.sin(x * 0.04 + dist * 0.01) * 3;
+  return Math.max(-18, (valley + ridge + roll) * blend + lateral);
+}
+
+// ---------- PROCEDURAL TEXTURES ----------
+const texCache = {};
+function makeTexture(type, base) {
+  if (texCache[type]) return texCache[type];
+  const S = 256, c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d');
+  const R = Math.random;
+  g.fillStyle = base; g.fillRect(0, 0, S, S);
+  const dots = (n, cols, rMin, rMax) => { for (let i = 0; i < n; i++) { g.fillStyle = cols[(R() * cols.length) | 0]; const r = rMin + R() * (rMax - rMin); g.fillRect(R() * S, R() * S, r, r); } };
+  if (type === 'meadow') {
+    dots(900, ['#3f8a4f', '#5cb270', '#2f7040', '#6fc283'], 1, 3);
+    for (let i = 0; i < 1400; i++) { g.strokeStyle = ['#2d6a3f', '#4aa35f', '#7ad08c'][(R() * 3) | 0]; const x = R() * S, y = R() * S; g.beginPath(); g.moveTo(x, y); g.lineTo(x + R() * 3 - 1.5, y - 2 - R() * 4); g.stroke(); }
+    dots(25, ['#ffffff', '#ffd166', '#ff8fa3'], 2, 3);
+  } else if (type === 'canyon') {
+    const cols = ['#b5532a', '#d97742', '#e59a5e', '#9c4422', '#c9683a'];
+    for (let y = 0; y < S; y += 8) { g.fillStyle = cols[(R() * cols.length) | 0]; g.fillRect(0, y, S, 4 + R() * 6); }
+    dots(1200, ['#8a3a1b', '#f0b27a', '#a84a26'], 1, 2);
+  } else if (type === 'alpine') {
+    dots(1400, ['#ffffff', '#cfe0f0', '#b7c9dc', '#f4f8fc'], 1, 4);
+    dots(160, ['#7b8794', '#5f6b7a'], 1, 3);
+  } else if (type === 'harbor') {
+    dots(1100, ['#8a4b14', '#c4782d', '#d9903f', '#7a3d10'], 1, 3);
+    dots(260, ['#d1495b', '#edae49', '#e07a1f', '#9b2226'], 2, 4);
+  } else {
+    dots(1500, ['#222a38', '#364055', '#1c2230'], 1, 2);
+    g.lineWidth = 1;
+    for (let i = 0; i < S; i += 64) {
+      g.strokeStyle = 'rgba(14,165,233,0.55)'; g.beginPath(); g.moveTo(i + .5, 0); g.lineTo(i + .5, S); g.stroke();
+      g.strokeStyle = 'rgba(244,63,94,0.45)'; g.beginPath(); g.moveTo(0, i + .5); g.lineTo(S, i + .5); g.stroke();
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  texCache[type] = t;
+  return t;
+}
+
+// ---------- MAP BUILD ----------
+function buildMap(mapIdx) {
+  worldObjects.forEach(o => scene.remove(o));
+  worldObjects = []; obstacles = []; rings = [];
+  if (terrainMesh) scene.remove(terrainMesh);
+  if (finishArch) scene.remove(finishArch);
+  const m = MAPS[mapIdx];
+  scene.background = new THREE.Color(m.sky);
+  scene.fog = new THREE.Fog(m.fog, 120, 560);
+
+  const width = 260, length = m.length + 400;
+  const tGeo = new THREE.PlaneGeometry(width, length, 64, Math.floor(length / 10));
+  tGeo.rotateX(-Math.PI / 2);
+  tGeo.translate(0, 0, -length / 2 + 100);
+  const p = tGeo.attributes.position, colors = [];
+  for (let i = 0; i < p.count; i++) {
+    const vy = getTerrainHeight(p.getX(i), p.getZ(i), mapIdx);
+    p.setY(i, vy);
+    const s = THREE.MathUtils.clamp(0.85 + vy * 0.008, 0.6, 1.2);
+    colors.push(s, s, s);
+  }
+  tGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  tGeo.computeVertexNormals();
+  const tex = makeTexture(m.propType, m.ground).clone();
+  tex.needsUpdate = true;
+  tex.repeat.set(width / 24, length / 24);
+  terrainMesh = new THREE.Mesh(tGeo, new THREE.MeshStandardMaterial({ map: tex, vertexColors: true, roughness: 0.95 }));
+  scene.add(terrainMesh);
+
+  const rng = (s) => { const x = Math.sin(s + mapIdx * 999) * 10000; return x - Math.floor(x); };
+  let seed = 1;
+  for (let dist = 90; dist < m.length - 60; dist += 25 / m.density) {
+    const z = -dist, count = 1 + Math.floor(rng(seed++) * 3);
+    for (let c = 0; c < count; c++) {
+      const x = (rng(seed++) - 0.5) * 150;
+      spawnObstacle(m.propType, x, getTerrainHeight(x, z, mapIdx), z, rng(seed++));
+    }
+    if (Math.floor(dist) % 160 < 25 / m.density) {
+      const rx = (rng(seed++) - 0.5) * 65, ry = getTerrainHeight(rx, z, mapIdx) + 12 + rng(seed++) * 18;
+      const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.32, 8, 20), new THREE.MeshBasicMaterial({ color: 0xffd166 }));
+      ringMesh.position.set(rx, ry, z); scene.add(ringMesh); worldObjects.push(ringMesh);
+      rings.push({ mesh: ringMesh, collected: false });
+    }
+  }
+  finishArch = new THREE.Group();
+  const pMat = new THREE.MeshStandardMaterial({ color: 0xffd166 });
+  const p1 = new THREE.Mesh(new THREE.BoxGeometry(3, 55, 3), pMat); p1.position.set(-45, 25, -m.length);
+  const p2 = new THREE.Mesh(new THREE.BoxGeometry(3, 55, 3), pMat); p2.position.set(45, 25, -m.length);
+  const top = new THREE.Mesh(new THREE.BoxGeometry(94, 5, 3), new THREE.MeshStandardMaterial({ color: 0x06d6a0 })); top.position.set(0, 52, -m.length);
+  finishArch.add(p1, p2, top); scene.add(finishArch);
+}
+
+function spawnObstacle(type, x, y, z, rVal) {
+  const g = new THREE.Group(); g.position.set(x, y, z);
+  const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.85, ...extra });
+  let r = 2.5, h = 12;
+  if (type === 'meadow') {
+    if (rVal < 0.65) {
+      const s = 0.8 + rVal * 1.4;
+      const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.6 * s, 0.9 * s, 5 * s), mat(0x6f4e37)); tr.position.y = 2.5 * s;
+      const cr = new THREE.Mesh(new THREE.DodecahedronGeometry(4.2 * s), mat(0x2d6a4f)); cr.position.y = 7.5 * s;
+      g.add(tr, cr); r = 3.5 * s; h = 11 * s;
+    } else {
+      const si = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 16, 10), mat(0xbc4749)); si.position.y = 8;
+      const rf = new THREE.Mesh(new THREE.ConeGeometry(3.5, 4, 10), mat(0xe2e8f0)); rf.position.y = 18;
+      g.add(si, rf); r = 3.4; h = 19;
+    }
+  } else if (type === 'canyon') {
+    const ht = 14 + rVal * 26, rad = 3 + rVal * 4;
+    const rk = new THREE.Mesh(new THREE.CylinderGeometry(rad * 0.65, rad, ht, 7), mat(rVal < 0.6 ? 0xb5532a : 0x386641));
+    rk.position.y = ht / 2; g.add(rk); r = rad * 0.85; h = ht;
+  } else if (type === 'alpine') {
+    const s = 1 + rVal * 1.4;
+    const c1 = new THREE.Mesh(new THREE.ConeGeometry(3.8 * s, 10 * s, 7), mat(0x1b4332)); c1.position.y = 6 * s;
+    const c2 = new THREE.Mesh(new THREE.ConeGeometry(2.5 * s, 6 * s, 7), mat(0xf8fafc)); c2.position.y = 9.5 * s;
+    g.add(c1, c2); r = 3 * s; h = 13 * s;
+  } else if (type === 'harbor') {
+    const tw = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 2.8, 24, 10), mat(rVal < 0.5 ? 0x4a5568 : 0xf8fafc)); tw.position.y = 12;
+    g.add(tw); r = 2.6; h = 24;
+  } else {
+    const ht = 16 + rVal * 32, w = 4 + rVal * 5;
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, ht, w), mat(0x1e293b, { emissive: rVal > 0.5 ? 0x0ea5e9 : 0xf43f5e, emissiveIntensity: 0.3 }));
+    b.position.y = ht / 2; g.add(b); r = w * 0.62; h = ht;
+  }
+  scene.add(g); worldObjects.push(g); obstacles.push({ x, y, z, r, h });
+}
+
+// ---------- GAME STATE ----------
+let mode = 'AIM', throwCount = 1;
+const pos = new THREE.Vector3(0, 4.2, 0), vel = new THREE.Vector3();
+let pitch = 0, yaw = 0, roll = 0, boostFuel = 100, camYaw = 0;
+let isDragging = false, dragStart = { x: 0, y: 0 }, pullVector = new THREE.Vector3();
+let touchSteer = { x: 0, y: 0 };
+const keys = {};
+window.addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'Space') e.preventDefault(); });
+window.addEventListener('keyup', e => keys[e.code] = false);
+
+const getLaunchPower = () => 22 + (state.upgrades.elastic - 1) * 2.5; // weaker launch
+
+function resetThrow(full = false) {
+  if (full) { throwCount = 1; buildMap(state.currentMap); buildSelector(); }
+  mode = 'AIM'; pos.set(0, 4.2, 0); vel.set(0, 0, 0);
+  pitch = 0.08; yaw = 0; camYaw = 0; roll = 0; boostFuel = 100; pullVector.set(0, 0, 0);
+  touchSteer = { x: 0, y: 0 };
+  planeGroup.position.copy(pos); planeGroup.rotation.set(pitch, yaw, roll);
+  slingGroup.visible = true; bandLine.visible = true; updateBand(pos);
+  document.getElementById('hint').style.opacity = '1';
+  document.getElementById('banner').style.display = 'none';
+  updateUI();
+}
+
+function updateBand(t) {
+  const a = bandLine.geometry.attributes.position.array;
+  a[3] = t.x; a[4] = t.y; a[5] = t.z + 1.0;
+  bandLine.geometry.attributes.position.needsUpdate = true;
+}
+
+// ---------- INPUT ----------
+function onDown(x, y) {
+  isDragging = true; dragStart = { x, y };
+  if (mode === 'AIM') document.getElementById('hint').style.opacity = '0';
+}
+function onMove(x, y) {
+  if (!isDragging) return;
+  if (mode === 'FLY') {
+    touchSteer.x = THREE.MathUtils.clamp(-(x - dragStart.x) / 90, -1, 1);
+    touchSteer.y = THREE.MathUtils.clamp(-(y - dragStart.y) / 90, -1, 1);
+    return;
+  }
+  if (mode !== 'AIM') return;
+  const dx = THREE.MathUtils.clamp((x - dragStart.x) / 120, -1, 1);
+  const dy = THREE.MathUtils.clamp((y - dragStart.y) / 120, -0.2, 1.1);
+  pullVector.set(dx * 3.5, -dy * 2.6, Math.max(0.4, dy * 5.5));
+  pos.set(pullVector.x * 0.6, 4.2 + pullVector.y * 0.6, pullVector.z * 0.8);
+  planeGroup.position.copy(pos);
+  const lYaw = -dx * 0.45, lPitch = THREE.MathUtils.clamp(dy * 0.65, 0.05, 0.72);
+  planeGroup.rotation.set(lPitch, lYaw, -dx * 0.3);
+  updateBand(pos);
+  const spd = getLaunchPower() * THREE.MathUtils.clamp(dy * 1.1, 0.35, 1.0);
+  const sv = new THREE.Vector3(-Math.sin(lYaw) * Math.cos(lPitch) * spd, Math.sin(lPitch) * spd, -Math.cos(lYaw) * Math.cos(lPitch) * spd);
+  for (let i = 0; i < aimDots.length; i++) {
+    const t = (i + 1) * 0.12; aimDots[i].visible = true;
+    aimDots[i].position.set(pos.x + sv.x * t, pos.y + sv.y * t - 4.9 * t * t, pos.z + sv.z * t);
+  }
+}
+function onUp() {
+  if (!isDragging) return;
+  isDragging = false; touchSteer = { x: 0, y: 0 };
+  if (mode !== 'AIM') return;
+  aimDots.forEach(d => d.visible = false);
+  if (pullVector.z < 0.6) { resetThrow(false); return; }
+  const dy = THREE.MathUtils.clamp(pullVector.z / 5.5, 0.35, 1.0), dx = pullVector.x / 3.5;
+  const spd = getLaunchPower() * dy;
+  yaw = -dx * 0.45; pitch = THREE.MathUtils.clamp(dy * 0.65, 0.05, 0.72);
+  vel.set(-Math.sin(yaw) * Math.cos(pitch) * spd, Math.sin(pitch) * spd, -Math.cos(yaw) * Math.cos(pitch) * spd);
+  mode = 'FLY'; slingGroup.visible = false; bandLine.visible = false;
+}
+canvas.addEventListener('mousedown', e => onDown(e.clientX, e.clientY));
+window.addEventListener('mousemove', e => onMove(e.clientX, e.clientY));
+window.addEventListener('mouseup', onUp);
+canvas.addEventListener('touchstart', e => { e.preventDefault(); onDown(e.touches[0].clientX, e.touches[0].clientY); }, { passive: false });
+window.addEventListener('touchmove', e => { if (isDragging) e.preventDefault(); onMove(e.touches[0].clientX, e.touches[0].clientY); }, { passive: false });
+window.addEventListener('touchend', onUp);
+
+// ---------- PHYSICS ----------
+const G = 9.8, UP = new THREE.Vector3(0, 1, 0);
+function stepFlight(dt) {
+  const wingLift = 1 + (state.upgrades.wings - 1) * 0.12;
+  const dragMul = Math.max(0.35, 1 - (state.upgrades.aero - 1) * 0.07);
+
+  let pIn = touchSteer.y;
+  if (keys['KeyW'] || keys['ArrowUp']) pIn += 1;
+  if (keys['KeyS'] || keys['ArrowDown']) pIn -= 1;
+  let tIn = touchSteer.x;
+  if (keys['KeyA'] || keys['ArrowLeft']) tIn += 1;
+  if (keys['KeyD'] || keys['ArrowRight']) tIn -= 1;
+
+  const speed = Math.max(vel.length(), 0.01);
+  const vd = vel.clone().divideScalar(speed);
+  const fpa = Math.asin(THREE.MathUtils.clamp(vd.y, -1, 1)); // flight-path angle
+
+  // Pitch: pilot input + gentle natural stability (nose follows the airflow)
+  pitch += pIn * 1.3 * dt + (fpa + 0.08 - pitch) * 0.8 * dt;
+  pitch = THREE.MathUtils.clamp(pitch, -0.9, 0.9);
+  roll = THREE.MathUtils.lerp(roll, tIn * 0.6, 6 * dt);
+  const dYaw = roll * 0.9 * dt;
+  yaw += dYaw;
+  vel.applyAxisAngle(UP, dYaw); // banking actually turns the flight path
+
+  // Aerodynamics: lift depends on angle of attack and stalls when too steep
+  const aoa = pitch - fpa;
+  const a = Math.abs(aoa);
+  const cl = a < 0.3 ? 4 * aoa : Math.sign(aoa) * Math.max(0.4, 1.2 - (a - 0.3) * 4);
+  const lift = 0.04 * cl * speed * speed * wingLift * Math.cos(roll);
+  const dragAcc = 0.04 * (0.05 + 0.09 * cl * cl) * speed * speed * dragMul;
+
+  const fwd = new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)).normalize();
+  const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+  const liftDir = right.clone().cross(vd).normalize();
+
+  const acc = new THREE.Vector3(0, -G, 0);
+  acc.addScaledVector(liftDir, lift);
+  acc.addScaledVector(vd, -dragAcc);
+
+  if (keys['Space'] && boostFuel > 0) {
+    acc.addScaledVector(fwd, 12 + (state.upgrades.boost - 1) * 3);
+    boostFuel = Math.max(0, boostFuel - 35 * dt);
+  }
+  vel.addScaledVector(acc, dt);
+  if (vel.length() > 60) vel.setLength(60);
+  pos.addScaledVector(vel, dt);
+
+  // keep the plane inside the playable corridor
+  if (Math.abs(pos.x) > 110) { pos.x = Math.sign(pos.x) * 110; vel.x *= 0.2; }
+
+  planeGroup.position.copy(pos);
+  planeGroup.rotation.order = 'YXZ';
+  planeGroup.rotation.set(pitch, yaw, roll);
+
+  for (const r of rings) {
+    if (!r.collected && pos.distanceTo(r.mesh.position) < 5.5) {
+      r.collected = true; r.mesh.visible = false;
+      vel.multiplyScalar(1.15); vel.y += 3;
+      state.clips += 5 + state.currentMap * 2; saveState();
+    }
+  }
+  if (pos.y <= getTerrainHeight(pos.x, pos.z) + 0.45) { endThrow(false); return; }
+  for (const ob of obstacles) {
+    if (Math.abs(ob.z - pos.z) > 12) continue;
+    if (Math.hypot(pos.x - ob.x, pos.z - ob.z) < ob.r + 0.7 && pos.y >= ob.y && pos.y <= ob.y + ob.h) { endThrow(false); return; }
+  }
+  if (-pos.z >= MAPS[state.currentMap].length) endThrow(true);
+}
+
+function endThrow(won) {
+  const dist = Math.max(0, Math.floor(-pos.z));
+  const earned = Math.max(2, Math.floor(dist / 20) * (1 + Math.floor(state.currentMap * 0.5)));
+  state.clips += earned;
+  if (won) {
+    mode = 'FINISHED';
+    if (state.currentMap === state.unlockedMap && state.unlockedMap < MAPS.length - 1) state.unlockedMap++;
+    saveState();
+    document.getElementById('banner-title').textContent = `${MAPS[state.currentMap].name} Cleared!`;
+    document.getElementById('banner-desc').textContent = `Crossed in ${throwCount} throws! (+${earned} clips)`;
+    const btn = document.getElementById('banner-btn');
+    btn.textContent = state.currentMap < MAPS.length - 1 ? "Next Map" : "Play Again";
+    btn.onclick = () => { if (state.currentMap < MAPS.length - 1) state.currentMap++; saveState(); resetThrow(true); };
+    document.getElementById('banner').style.display = 'block';
+  } else {
+    mode = 'CRASHED'; saveState(); throwCount++;
+    setTimeout(() => resetThrow(false), 600);
+  }
+  updateUI();
+}
+
+window.buyUpgrade = function (k) {
+  const cost = Math.floor(15 * Math.pow(1.38, state.upgrades[k] - 1));
+  if (state.clips >= cost) { state.clips -= cost; state.upgrades[k]++; saveState(); updateUI(); }
+};
+
+// ---------- UI ----------
+function buildSelector() {
+  const wrap = document.getElementById('map-selector'); wrap.innerHTML = '';
+  MAPS.forEach((mp, idx) => {
+    const b = document.createElement('button');
+    b.className = 'map-btn' + (idx === state.currentMap ? ' active' : '') + (idx > state.unlockedMap ? ' locked' : '');
+    b.textContent = `Map ${idx + 1}`;
+    b.onclick = () => { if (idx <= state.unlockedMap) { state.currentMap = idx; saveState(); resetThrow(true); } };
+    wrap.appendChild(b);
+  });
+}
+function updateUI() {
+  document.getElementById('ui-clips').textContent = state.clips;
+  document.getElementById('ui-throws').textContent = throwCount;
+  document.getElementById('ui-speed').textContent = Math.round(vel.length());
+  document.getElementById('ui-alt').textContent = `${Math.max(0, Math.round(pos.y - getTerrainHeight(pos.x, pos.z)))}m`;
+  document.getElementById('ui-boost').textContent = `${Math.round(boostFuel)}%`;
+  const m = MAPS[state.currentMap];
+  const dist = Math.min(m.length, Math.max(0, Math.round(-pos.z)));
+  document.getElementById('map-title').textContent = `${m.name} (${dist} / ${m.length} m)`;
+  document.getElementById('bar-fill').style.width = `${(dist / m.length) * 100}%`;
+  ['elastic', 'wings', 'aero', 'boost'].forEach(k => {
+    const lvl = state.upgrades[k], cost = Math.floor(15 * Math.pow(1.38, lvl - 1));
+    document.getElementById(`cost-${k}`).textContent = cost;
+    document.getElementById(`btn-${k}`).disabled = state.clips < cost || mode === 'FLY';
+    document.getElementById(`lvl-${k}`).textContent = `Lv ${lvl}`;
+  });
+}
+
+// ---------- LOOP + CAMERA ----------
+let last = performance.now();
+const camTarget = new THREE.Vector3(), lookTarget = new THREE.Vector3();
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (mode === 'FLY') { stepFlight(dt); updateUI(); }
+  rings.forEach(r => { if (!r.collected) r.mesh.rotation.z += 2 * dt; });
+
+  camYaw += (yaw - camYaw) * Math.min(1, 4 * dt);
+  if (mode === 'AIM') {
+    camTarget.set(pos.x * 0.4, pos.y + 4.5, pos.z + 15);
+  } else {
+    camTarget.set(pos.x + Math.sin(camYaw) * 12, pos.y + 4.5 - pitch * 2, pos.z + Math.cos(camYaw) * 12);
+  }
+  camera.position.lerp(camTarget, Math.min(1, 8 * dt));
+  camera.position.y = Math.max(camera.position.y, getTerrainHeight(camera.position.x, camera.position.z) + 2);
+  // always look at the plane (slightly ahead) so it never leaves the screen
+  lookTarget.set(pos.x - Math.sin(yaw) * 6, pos.y + 1, pos.z - Math.cos(yaw) * 6);
+  camera.lookAt(lookTarget);
+  renderer.render(scene, camera);
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+resetThrow(true);
+animate(performance.now());
+</script>
+</body>
+</html>
