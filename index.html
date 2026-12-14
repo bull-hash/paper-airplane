@@ -67,9 +67,8 @@ import * as THREE from 'three';
 
 /* ---------- CONFIG ---------- */
 const G = 3.5, H = 1/120, PAD = 45, UP = new THREE.Vector3(0,1,0);
-// slope = how fast the land falls away; thermalGap = metres between thermals; wind = crosswind
 const MAPS = [
- {name:"1. Sunlit Meadow", length:900,  slope:.090, sky:0x87ceeb, fog:0xaad8f0, ground:'#4f9d5d', amp:7,  freq:.018, depth:5,  type:'meadow', dens:.8,  thermalGap:200, wind:0},
+ {name:"1. Sunlit Meadow", length:900,  slope:.090, sky:0xd5dde6, fog:0xd5dde6, ground:'#4f9d5d', amp:7,  freq:.018, depth:5,  type:'meadow', dens:.8,  thermalGap:200, wind:0},
  {name:"2. Canyon Gorge",  length:1100, slope:.085, sky:0xf4a261, fog:0xf6bd60, ground:'#c4692f', amp:12, freq:.015, depth:9,  type:'canyon', dens:.9,  thermalGap:170, wind:1.5},
  {name:"3. Alpine Peaks",  length:1300, slope:.080, sky:0xbde0fe, fog:0xdbeafe, ground:'#e6edf5', amp:16, freq:.013, depth:11, type:'alpine', dens:1,   thermalGap:150, wind:2.5},
  {name:"4. Autumn Harbor", length:1500, slope:.080, sky:0x457b9d, fog:0x8ecae6, ground:'#a9611f', amp:10, freq:.016, depth:8,  type:'harbor', dens:1.05,thermalGap:160, wind:3},
@@ -142,10 +141,8 @@ plane.add(new THREE.Mesh(pg,new THREE.MeshStandardMaterial({color:0xffffff,rough
 plane.add(new THREE.LineSegments(new THREE.EdgesGeometry(pg),new THREE.LineBasicMaterial({color:0x7c8aa0})));
 plane.scale.setScalar(1.4);
 scene.add(plane);
-// blob shadow gives a strong sense of altitude
 const shadow = new THREE.Mesh(new THREE.CircleGeometry(2,16), new THREE.MeshBasicMaterial({color:0,transparent:true,opacity:.3,depthWrite:false}));
 shadow.rotation.x = -Math.PI/2; scene.add(shadow);
-// wingtip trails
 const TR = 36, trails = [0,1].map(()=>{
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TR*3),3));
   const l = new THREE.Line(g,new THREE.LineBasicMaterial({color:0xffffff,transparent:true,opacity:.5}));
@@ -210,7 +207,7 @@ function terrainH(x,z,mi=state.currentMap){
   return base + hills + Math.pow(Math.abs(x)*.035,1.65)*4.5;
 }
 
-/* ---------- PROCEDURAL TEXTURES ---------- */
+/* ---------- PROCEDURAL TEXTURES (maps 2 to 5) ---------- */
 const texCache = {};
 function makeTex(type, base){
   if (texCache[type]) return texCache[type];
@@ -243,6 +240,21 @@ function makeTex(type, base){
   return texCache[type]=t;
 }
 
+/* ---------- PHOTO TEXTURES (your grass + sky, map 1) ---------- */
+const loader = new THREE.TextureLoader();
+const photoGrass = loader.load('IMG_8553.jpeg');
+photoGrass.wrapS = photoGrass.wrapT = THREE.MirroredRepeatWrapping; // mirrored tiles hide seams
+photoGrass.colorSpace = THREE.SRGBColorSpace;
+photoGrass.anisotropy = renderer.capabilities.getMaxAnisotropy();
+const photoSky = loader.load('IMG_8554.jpeg');
+photoSky.colorSpace = THREE.SRGBColorSpace;
+const skyDome = new THREE.Mesh(
+  new THREE.SphereGeometry(800, 32, 16),
+  new THREE.MeshBasicMaterial({ map: photoSky, side: THREE.BackSide, fog: false, depthWrite: false })
+);
+skyDome.visible = false; skyDome.renderOrder = -1;
+scene.add(skyDome);
+
 /* ---------- WORLD BUILD ---------- */
 let world=[], obstacles=[], rings=[], thermals=[], clouds=[], terrain=null, arch=null;
 const rnd = s => { const x=Math.sin(s*12.9898+state.currentMap*78.233)*43758.5453; return x-Math.floor(x); };
@@ -253,8 +265,10 @@ function buildMap(mi){
   const m = MAPS[mi];
   scene.background = new THREE.Color(m.sky);
   scene.fog = new THREE.Fog(m.fog,120,600);
+  skyDome.visible = m.type === 'meadow';
+  if (m.type === 'meadow') scene.fog.color.set(0xd5dde6); // matches the overcast horizon
   hemi.color.set(m.type==='city'?0x5566aa:0xffffff); hemi.groundColor.set(m.type==='city'?0x111122:0x556655);
-  sun.intensity = m.type==='city' ? .35 : 1;
+  sun.intensity = m.type==='city' ? .35 : (m.type==='meadow' ? .7 : 1); // softer light under overcast sky
 
   const W=260, L=m.length+300;
   const tg = new THREE.PlaneGeometry(W,L,64,Math.floor(L/10));
@@ -265,7 +279,9 @@ function buildMap(mi){
     const s = .88+.12*Math.sin(x*.07)*Math.cos(z*.05); col.push(s,s,s);
   }
   tg.setAttribute('color',new THREE.Float32BufferAttribute(col,3)); tg.computeVertexNormals();
-  const tex = makeTex(m.type,m.ground).clone(); tex.needsUpdate=true; tex.repeat.set(W/24,L/24);
+  let tex;
+  if (m.type === 'meadow') { tex = photoGrass; tex.repeat.set(W/50, L/50); }
+  else { tex = makeTex(m.type,m.ground).clone(); tex.needsUpdate = true; tex.repeat.set(W/24, L/24); }
   terrain = new THREE.Mesh(tg,new THREE.MeshStandardMaterial({map:tex,vertexColors:true,roughness:.95}));
   scene.add(terrain);
 
@@ -279,7 +295,6 @@ function buildMap(mi){
       rm.position.set(rx,ry,z); scene.add(rm); world.push(rm); rings.push({mesh:rm,got:false});
     }
   }
-  // thermals: translucent rising columns; the only legit source of extra altitude
   for (let d=200; d<m.length-100; d+=m.thermalGap){
     const x=(rnd(seed++)-.5)*80, z=-d, gy=terrainH(x,z,mi);
     const cyl=new THREE.Mesh(new THREE.CylinderGeometry(14,14,120,20,1,true),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.13,side:THREE.DoubleSide,depthWrite:false}));
@@ -333,7 +348,7 @@ function spawn(type,x,y,z,r){
 /* ---------- GAME STATE ---------- */
 let mode='AIM', throwCount=1, simTime=0, acc=0;
 const pos=new THREE.Vector3(0,PAD+4.2,0), vel=new THREE.Vector3();
-let pitch=.08, yaw=0, roll=0, camYaw=0, lastSpeed=0;
+let pitch=.08, yaw=0, roll=0, camYaw=0;
 let drag=false, d0={x:0,y:0}, pull=new THREE.Vector3(), steer={x:0,y:0};
 const keys={};
 addEventListener('keydown',e=>{keys[e.code]=true; if(e.code.startsWith('Arrow')||e.code==='Space')e.preventDefault(); if(e.code==='KeyM')sndBtn.click();});
@@ -389,13 +404,12 @@ addEventListener('touchmove',e=>{if(drag)e.preventDefault(); move(e.touches[0].c
 addEventListener('touchend',up);
 
 /* ---------- PHYSICS (fixed 120 Hz step) ---------- */
-const wind=new THREE.Vector3(), rel=new THREE.Vector3(), vd=new THREE.Vector3(), accel=new THREE.Vector3(), liftDir=new THREE.Vector3(), right=new THREE.Vector3(), fwd=new THREE.Vector3();
+const wind=new THREE.Vector3(), rel=new THREE.Vector3(), vd=new THREE.Vector3(), accel=new THREE.Vector3(), liftDir=new THREE.Vector3(), right=new THREE.Vector3();
 function step(h){
   const m=MAPS[state.currentMap];
   const wing=1+.10*(U.wings-1), mass=1+.10*(U.weight-1), ctrl=1+.12*(U.flaps-1);
   const stab=Math.max(.5,1.3-.10*(U.flaps-1)), dragMul=1+.05*(U.wings-1);
   simTime+=h;
-  // air mass: gusty crosswind + thermal updrafts
   wind.set(m.wind*(1+.5*Math.sin(simTime*.7)),0,0);
   for(const t of thermals){
     const dx=pos.x-t.x, dz=pos.z-t.z, r2=dx*dx+dz*dz;
@@ -407,14 +421,11 @@ function step(h){
   rel.copy(vel).sub(wind);
   const speed=Math.max(rel.length(),.5); vd.copy(rel).divideScalar(speed);
   const fpa=Math.asin(THREE.MathUtils.clamp(vd.y,-1,1));
-  // pitch: pilot input + weathervane stability toward a gentle angle of attack
   pitch+=(pIn*.45*ctrl)*h+(fpa+.14-pitch)*stab*h;
   pitch=THREE.MathUtils.clamp(pitch,-1,1);
   roll+=(tIn*.65-roll)*Math.min(1,5*h);
-  // coordinated turn: banking really rotates the flight path
   const dYaw=Math.tan(roll)*G/Math.max(speed,12)*3*ctrl*h;
   yaw+=dYaw; vel.applyAxisAngle(UP,dYaw);
-  // aerodynamics: lift grows with angle of attack, then stalls
   const aoa=pitch-fpa, a=Math.abs(aoa);
   const cl=a<.35?2.2*aoa:Math.sign(aoa)*Math.max(.25,.77-(a-.35)*2.5);
   const k=.024, v2=speed*speed;
@@ -513,12 +524,10 @@ function animate(now){
   rings.forEach(r=>{if(!r.got)r.mesh.rotation.z+=2*dt;});
   clouds.forEach(c=>c.position.x+=dt*1.5);
   thermals.forEach((t,i)=>t.mesh.material.opacity=.11+.04*Math.sin(now*.002+i));
-  // shadow + wind sound
   const gy=terrainH(pos.x,pos.z), alt=Math.max(0,pos.y-gy);
   shadow.position.set(pos.x,gy+.3,pos.z); shadow.scale.setScalar(Math.max(.4,1.6-alt*.02)); shadow.material.opacity=Math.max(.08,.35-alt*.003);
   const sp=mode==='FLY'?vel.length():0;
   if(windG){windG.gain.setTargetAtTime(muted||mode!=='FLY'?0:Math.min(.22,sp/130),AC.currentTime,.1); windF.frequency.setTargetAtTime(300+sp*25,AC.currentTime,.1);}
-  // camera: always frames the plane, trails its heading smoothly, widens FOV with speed
   camYaw+=(yaw-camYaw)*Math.min(1,4*dt);
   if(mode==='AIM') camT.set(pos.x*.4,pos.y+4.5,pos.z+15);
   else camT.set(pos.x+Math.sin(camYaw)*13,pos.y+4.5-pitch*2,pos.z+Math.cos(camYaw)*13);
@@ -528,6 +537,7 @@ function animate(now){
   camera.lookAt(look);
   const tf=THREE.MathUtils.clamp(62+(sp-20)*.35,60,78); fovNow+=(tf-fovNow)*Math.min(1,3*dt);
   if(Math.abs(camera.fov-fovNow)>.05){camera.fov=fovNow; camera.updateProjectionMatrix();}
+  skyDome.position.copy(camera.position); // sky always surrounds the camera
   renderer.render(scene,camera);
 }
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth,innerHeight);});
